@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>互動式 3D 模型展示檢視器</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Google Fonts: Inter 與 Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- 載入穩定版 Google model-viewer 元件 -->
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+
+  <!-- 設定 Three.js 與 GLTFExporter 模組對應表，用於即時生成幾何雕塑與離線備援 -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.160.0",
+        "three/addons/": "https://esm.sh/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 深色玻璃擬態面板 */
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    /* 右側邊緣純圖示正方形按鈕 (38x38px) */
+    .icon-btn {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+      cursor: pointer;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.28);
+      color: #ffffff;
+      transform: scale(1.04);
+    }
+
+    .icon-btn:active {
+      transform: scale(0.96);
+    }
+
+    .icon-btn.active {
+      background: #3b82f6;
+      border-color: #60a5fa;
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(59, 130, 246, 0.45);
+    }
+
+    /* 左側懸浮純淨提示標籤 (Hover Tooltip) */
+    .icon-btn::before {
+      content: attr(data-tooltip);
+      position: absolute;
+      right: calc(100% + 10px);
+      top: 50%;
+      transform: translateY(-50%) translateX(4px);
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+
+    @media (hover: hover) {
+      .icon-btn:hover::before {
+        opacity: 1;
+        transform: translateY(-50%) translateX(0);
+      }
+    }
+
+    /* 四種乾淨工作室背景主題 */
+    .bg-theme-space {
+      background: radial-gradient(circle at 50% 45%, #1e293b 0%, #090d16 100%);
+    }
+    .bg-theme-studio {
+      background: radial-gradient(circle at 50% 45%, #52525b 0%, #27272a 100%);
+    }
+    .bg-theme-sunset {
+      background: radial-gradient(circle at 50% 45%, #4c1d95 0%, #1e1b4b 55%, #090514 100%);
+    }
+    .bg-theme-black {
+      background: #030303;
+    }
+
+    /* 偽全畫面備援模式（當環境限制原生 Fullscreen API 時） */
+    .pseudo-fullscreen {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      z-index: 9999 !important;
+    }
+
+    /* 確保 model-viewer 填滿 100% 視窗 */
+    model-viewer {
+      width: 100%;
+      height: 100%;
+      display: block;
+      --poster-color: transparent;
+      --progress-bar-color: #3b82f6;
+      --progress-bar-height: 2px;
+      outline: none;
+    }
+
+    /* 檔案拖放覆蓋層動畫 */
+    @keyframes pulse-border {
+      0%, 100% { border-color: rgba(59, 130, 246, 0.5); }
+      50% { border-color: rgba(59, 130, 246, 1); }
+    }
+    .drag-active {
+      animation: pulse-border 1.5s infinite;
+      background: rgba(15, 23, 42, 0.9);
+      backdrop-filter: blur(12px);
+    }
+  </style>
+</head>
+<body class="bg-theme-space text-slate-100 h-screen w-screen relative overflow-hidden transition-colors duration-500" id="app-container">
+
+  <!-- 隱藏的本機檔案選擇器 -->
+  <input type="file" id="file-input" accept=".glb,.gltf" class="hidden">
+
+  <!-- 全螢幕 3D 渲染主畫布 -->
+  <main class="w-full h-full relative">
+    
+    <!-- 極簡載入進度覆蓋層 -->
+    <div id="loading-overlay" class="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none transition-opacity duration-300">
+      <div class="glass-panel rounded-2xl px-5 py-4 flex flex-col items-center gap-2.5 min-w-[200px]">
+        <div class="flex items-center gap-2.5">
+          <svg class="animate-spin h-4 w-4 text-blue-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          <span id="loading-text" class="text-xs font-medium text-slate-200">載入模型中...</span>
+        </div>
+        <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+          <div id="loading-progress-bar" class="h-full bg-blue-500 rounded-full transition-all duration-150" style="width: 15%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Google model-viewer 核心元件：支援 360° 無死角球形旋轉與自由縮放 -->
+    <model-viewer
+      id="viewer"
+      src="https://modelviewer.dev/shared-assets/models/Astronaut.glb"
+      alt="互動式 3D 模型"
+      camera-controls
+      auto-rotate
+      auto-rotate-delay="0"
+      rotation-per-second="20deg"
+      camera-target="auto auto auto"
+      camera-orbit="0deg 75deg 105%"
+      min-camera-orbit="auto 0deg 40%"
+      max-camera-orbit="auto 180deg 600%"
+      min-field-of-view="10deg"
+      max-field-of-view="90deg"
+      shadow-intensity="1"
+      shadow-softness="0.85"
+      exposure="1.05"
+      environment-image="neutral"
+      interaction-prompt="none"
+      touch-action="none">
+    </model-viewer>
+  </main>
+
+  <!-- 右側邊緣停靠：純圖示浮動控制列 (Icon-Only Edge Dock) -->
+  <aside aria-label="3D 檢視器工具列" class="fixed right-3.5 top-1/2 -translate-y-1/2 z-30 glass-panel rounded-[14px] p-1.5 flex flex-col items-center gap-1.5">
+    
+    <!-- 1. 全畫面切換按鈕 -->
+    <button id="btn-fullscreen" class="icon-btn" data-tooltip="全畫面模式" title="全畫面模式" aria-label="全畫面模式">
+      <!-- 進入全畫面圖示 -->
+      <svg id="icon-fs-enter" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+      </svg>
+      <!-- 退出全畫面圖示 (預設隱藏) -->
+      <svg id="icon-fs-exit" class="w-[18px] h-[18px] hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25"/>
+      </svg>
+    </button>
+
+    <div class="w-5 h-[1px] bg-white/10 my-0.5"></div>
+
+    <!-- 2. 載入本機 .glb / .gltf 檔案 -->
+    <label for="file-input" class="icon-btn" data-tooltip="載入 .glb / .gltf 檔案" title="載入 .glb / .gltf 檔案" aria-label="載入本機檔案">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
+      </svg>
+    </label>
+
+    <!-- 3. 切換內建模型 (太空人 <-> 幾何雕塑) -->
+    <button id="btn-switch-model" class="icon-btn" data-tooltip="切換內建示範模型" title="切換內建示範模型" aria-label="切換內建示範模型">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>
+        <polyline stroke-linecap="round" stroke-linejoin="round" points="3.27 6.96 12 12.01 20.73 6.96"/>
+        <line stroke-linecap="round" stroke-linejoin="round" x1="12" y1="22.08" x2="12" y2="12"/>
+      </svg>
+    </button>
+
+    <div class="w-5 h-[1px] bg-white/10 my-0.5"></div>
+
+    <!-- 4. 自動旋轉開關 -->
+    <button id="btn-rotate" class="icon-btn active" data-tooltip="自動旋轉：開" title="自動旋轉：開" aria-label="切換自動旋轉">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+      </svg>
+    </button>
+
+    <!-- 5. 縮小拉遠 -->
+    <button id="btn-zoom-out" class="icon-btn" data-tooltip="縮小拉遠" title="縮小拉遠" aria-label="縮小拉遠">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8"/>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        <line x1="8" y1="11" x2="14" y2="11"/>
+      </svg>
+    </button>
+
+    <!-- 6. 放大近看 -->
+    <button id="btn-zoom-in" class="icon-btn" data-tooltip="放大近看" title="放大近看" aria-label="放大近看">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8"/>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        <line x1="11" y1="8" x2="11" y2="14"/>
+        <line x1="8" y1="11" x2="14" y2="11"/>
+      </svg>
+    </button>
+
+    <!-- 7. 重設攝影機視角 -->
+    <button id="btn-reset" class="icon-btn" data-tooltip="重設視角" title="重設視角" aria-label="重設視角">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3"/>
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3M2 12h3m14 0h3"/>
+      </svg>
+    </button>
+
+    <div class="w-5 h-[1px] bg-white/10 my-0.5"></div>
+
+    <!-- 8. 網格線框模式切換 -->
+    <button id="btn-wireframe" class="icon-btn" data-tooltip="網格線框模式" title="網格線框模式" aria-label="網格線框模式">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10"/>
+        <ellipse cx="12" cy="12" rx="4" ry="10"/>
+        <line x1="2" y1="12" x2="22" y2="12"/>
+      </svg>
+    </button>
+
+    <!-- 9. 循環切換環境與背景主題 -->
+    <button id="btn-theme" class="icon-btn" data-tooltip="切換背景主題" title="切換背景主題" aria-label="切換背景主題">
+      <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"/>
+        <path fill="currentColor" stroke="none" d="M12 3a9 9 0 000 18V3z"/>
+      </svg>
+    </button>
+
+  </aside>
+
+  <!-- 底部極簡微透明操作提示 (數秒後自動淡化，不遮擋模型) -->
+  <footer id="hint-pill" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-opacity duration-700 opacity-75">
+    <div class="glass-panel rounded-full px-3.5 py-1 text-[12px] text-slate-300 whitespace-nowrap">
+      拖曳：360° 旋轉 ｜ 滾輪：縮放 ｜ 右鍵：平移
+    </div>
+  </footer>
+
+  <!-- 全螢幕檔案拖放感應遮罩 -->
+  <div id="drop-zone" class="fixed inset-4 z-50 rounded-3xl border-4 border-dashed border-blue-400 drag-active hidden flex-col items-center justify-center pointer-events-none">
+    <div class="w-16 h-16 rounded-2xl bg-blue-500/20 flex items-center justify-center mb-3 text-3xl animate-bounce">
+      📦
+    </div>
+    <h2 class="text-xl font-bold text-white mb-1">放開滑鼠以載入 3D 模型</h2>
+    <p class="text-xs text-blue-300">支援 .glb 與 .gltf 格式</p>
+  </div>
+
+  <!-- 極簡浮動通知訊息框（取代原生 alert） -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-full px-4 py-1.5 text-xs font-medium text-white shadow-lg transition-all duration-300 opacity-0 -translate-y-4 pointer-events-none flex items-center gap-2">
+    <span id="toast-icon">ℹ️</span>
+    <span id="toast-msg">提示訊息</span>
+  </div>
+
+  <!-- 主邏輯腳本：整合 Three.js GLTFExporter 與 model-viewer 控制 -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+    // DOM 元素參照
+    const appContainer = document.getElementById('app-container');
+    const viewer = document.getElementById('viewer');
+    const fileInput = document.getElementById('file-input');
+    const dropZone = document.getElementById('drop-zone');
+    const loadingOverlay = document.getElementById('loading-overlay');
+    const loadingText = document.getElementById('loading-text');
+    const loadingProgressBar = document.getElementById('loading-progress-bar');
+    const hintPill = document.getElementById('hint-pill');
+
+    // 工具列按鈕
+    const btnFullscreen = document.getElementById('btn-fullscreen');
+    const iconFsEnter = document.getElementById('icon-fs-enter');
+    const iconFsExit = document.getElementById('icon-fs-exit');
+    const btnSwitchModel = document.getElementById('btn-switch-model');
+    const btnRotate = document.getElementById('btn-rotate');
+    const btnZoomOut = document.getElementById('btn-zoom-out');
+    const btnZoomIn = document.getElementById('btn-zoom-in');
+    const btnReset = document.getElementById('btn-reset');
+    const btnWireframe = document.getElementById('btn-wireframe');
+    const btnTheme = document.getElementById('btn-theme');
+
+    // 提示框元素
+    const toast = document.getElementById('toast');
+    const toastIcon = document.getElementById('toast-icon');
+    const toastMsg = document.getElementById('toast-msg');
+
+    // 狀態管理變數
+    const ASTRONAUT_URL = 'https://modelviewer.dev/shared-assets/models/Astronaut.glb';
+    let isAstronautActive = true;
+    let isWireframe = false;
+    let isPseudoFullscreen = false;
+    let currentObjectUrl = null;
+    let proceduralSculptureUrl = null;
+    let toastTimer = null;
+
+    // 背景主題循環列表
+    const themes = [
+      { id: 'bg-theme-space', name: '深邃夜空', env: 'neutral', exposure: 1.05 },
+      { id: 'bg-theme-studio', name: '中性攝影棚', env: 'neutral', exposure: 1.1 },
+      { id: 'bg-theme-sunset', name: '幻彩暮光', env: 'legacy', exposure: 1.2 },
+      { id: 'bg-theme-black', name: '純粹極黑', env: 'neutral', exposure: 1.0 }
+    ];
+    let currentThemeIndex = 0;
+
+    // 數秒後淡化底部操作提示以最大化純淨視野
+    setTimeout(() => {
+      if (hintPill) {
+        hintPill.classList.remove('opacity-75');
+        hintPill.classList.add('opacity-25');
+      }
+    }, 4500);
+
+    // 顯示自訂浮動提示訊息（取代原生 alert）
+    function showToast(message, icon = 'ℹ️') {
+      if (!toast) return;
+      toastIcon.textContent = icon;
+      toastMsg.textContent = message;
+      toast.classList.remove('opacity-0', '-translate-y-4');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', '-translate-y-4');
+      }, 2200);
+    }
+
+    // 更新全畫面按鈕圖示與狀態
+    function updateFullscreenUI(active) {
+      if (active) {
+        btnFullscreen.classList.add('active');
+        btnFullscreen.setAttribute('data-tooltip', '退出全畫面');
+        btnFullscreen.setAttribute('title', '退出全畫面');
+        iconFsEnter.classList.add('hidden');
+        iconFsExit.classList.remove('hidden');
+      } else {
+        btnFullscreen.classList.remove('active');
+        btnFullscreen.setAttribute('data-tooltip', '全畫面模式');
+        btnFullscreen.setAttribute('title', '全畫面模式');
+        iconFsEnter.classList.remove('hidden');
+        iconFsExit.classList.add('hidden');
+      }
+    }
+
+    // 切換全畫面（支援原生 Fullscreen API 與 iFrame 沙盒備援模式）
+    async function toggleFullscreen() {
+      const fsElement = document.fullscreenElement || document.webkitFullscreenElement;
+
+      if (!fsElement && !isPseudoFullscreen) {
+        try {
+          if (appContainer.requestFullscreen) {
+            await appContainer.requestFullscreen();
+          } else if (appContainer.webkitRequestFullscreen) {
+            await appContainer.webkitRequestFullscreen();
+          } else {
+            throw new Error('Fullscreen API unavailable');
+          }
+          updateFullscreenUI(true);
+          showToast('已進入全畫面模式', '⛶');
+        } catch (err) {
+          // 若受限於嵌入式預覽環境沙盒，啟動 CSS 視窗最大化備援
+          isPseudoFullscreen = true;
+          appContainer.classList.add('pseudo-fullscreen');
+          updateFullscreenUI(true);
+          showToast('已展開最大化檢視', '⛶');
+        }
+      } else {
+        try {
+          if (fsElement) {
+            if (document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+              await document.webkitExitFullscreen();
+            }
+          }
+        } catch (e) {
+          // 忽略退出錯誤
+        }
+        isPseudoFullscreen = false;
+        appContainer.classList.remove('pseudo-fullscreen');
+        updateFullscreenUI(false);
+        showToast('已退出全畫面模式', '↙️');
+      }
+    }
+
+    // 監聽系統 ESC 鍵退出原生全畫面時的狀態同步
+    document.addEventListener('fullscreenchange', () => {
+      const isFs = Boolean(document.fullscreenElement);
+      if (!isFs) isPseudoFullscreen = false;
+      updateFullscreenUI(isFs);
+    });
+    document.addEventListener('webkitfullscreenchange', () => {
+      const isFs = Boolean(document.webkitFullscreenElement);
+      if (!isFs) isPseudoFullscreen = false;
+      updateFullscreenUI(isFs);
+    });
+
+    // 使用 Three.js 即時生成多面體幾何雕塑並匯出為二進位 GLB
+    function generateProceduralSculptureGLB() {
+      return new Promise((resolve, reject) => {
+        try {
+          const scene = new THREE.Scene();
+
+          // 中央二十面體核心
+          const coreGeo = new THREE.IcosahedronGeometry(0.85, 0);
+          const coreMat = new THREE.MeshStandardMaterial({
+            color: 0x3b82f6,
+            metalness: 0.75,
+            roughness: 0.2,
+            flatShading: true
+          });
+          scene.add(new THREE.Mesh(coreGeo, coreMat));
+
+          // 外環扭結環面
+          const torusGeo = new THREE.TorusKnotGeometry(1.15, 0.08, 120, 16, 2, 3);
+          const torusMat = new THREE.MeshStandardMaterial({
+            color: 0xf59e0b,
+            metalness: 0.85,
+            roughness: 0.15
+          });
+          scene.add(new THREE.Mesh(torusGeo, torusMat));
+
+          // 環繞衛星八面體群
+          const satGeo = new THREE.OctahedronGeometry(0.22, 0);
+          const satMat = new THREE.MeshStandardMaterial({
+            color: 0xf43f5e,
+            metalness: 0.6,
+            roughness: 0.25,
+            flatShading: true
+          });
+
+          const count = 6;
+          for (let i = 0; i < count; i++) {
+            const angle = (i / count) * Math.PI * 2;
+            const sat = new THREE.Mesh(satGeo, satMat);
+            sat.position.set(
+              Math.cos(angle) * 1.45,
+              Math.sin(angle * 2) * 0.35,
+              Math.sin(angle) * 1.45
+            );
+            sat.rotation.set(angle, angle * 0.5, 0);
+            scene.add(sat);
+          }
+
+          // 底座圓盤
+          const baseGeo = new THREE.CylinderGeometry(1.1, 1.3, 0.12, 32);
+          const baseMat = new THREE.MeshStandardMaterial({
+            color: 0x334155,
+            metalness: 0.5,
+            roughness: 0.4
+          });
+          const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+          baseMesh.position.y = -1.45;
+          scene.add(baseMesh);
+
+          const exporter = new GLTFExporter();
+          exporter.parse(
+            scene,
+            (result) => {
+              const blob = new Blob([result], { type: 'model/gltf-binary' });
+              resolve(URL.createObjectURL(blob));
+            },
+            (error) => reject(error),
+            { binary: true }
+          );
+        } catch (err) {
+          reject(err);
+        }
+      });
+    }
+
+    // 載入指定模型 URL
+    function loadModelSource(url) {
+      loadingProgressBar.style.width = '15%';
+      loadingText.textContent = '載入模型中...';
+      loadingOverlay.classList.remove('opacity-0');
+      viewer.src = url;
+    }
+
+    // 處理本機上傳或拖放的 .glb / .gltf 檔案
+    function handleFileUpload(file) {
+      if (!file) return;
+      const fileName = file.name.toLowerCase();
+      if (!fileName.endsWith('.glb') && !fileName.endsWith('.gltf')) {
+        showToast('請選擇有效的 .glb 或 .gltf 檔案', '⚠️');
+        return;
+      }
+
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+      }
+
+      currentObjectUrl = URL.createObjectURL(file);
+      isAstronautActive = false;
+      loadModelSource(currentObjectUrl);
+      showToast(`已載入：${file.name}`, '📂');
+    }
+
+    // 套用或解除線框材質模式
+    function applyWireframeState(enable) {
+      try {
+        const symbols = Object.getOwnPropertySymbols(viewer);
+        const sceneSymbol = symbols.find(s => s.description === 'scene');
+        if (sceneSymbol && viewer[sceneSymbol]) {
+          viewer[sceneSymbol].traverse((node) => {
+            if (node.isMesh && node.material) {
+              const materials = Array.isArray(node.material) ? node.material : [node.material];
+              materials.forEach((mat) => {
+                mat.wireframe = enable;
+              });
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('線框切換不支援目前模型結構:', e);
+      }
+    }
+
+    // ================= 事件監聽綁定 =================
+
+    // 載入進度與完成事件
+    viewer.addEventListener('progress', (event) => {
+      const progress = Math.round(event.detail.totalProgress * 100);
+      loadingProgressBar.style.width = `${Math.max(15, progress)}%`;
+      loadingText.textContent = `載入中 (${progress}%)...`;
+    });
+
+    viewer.addEventListener('load', () => {
+      finalizeLoading();
+
+      viewer.cameraTarget = 'auto auto auto';
+      if (isWireframe) {
+        applyWireframeState(true);
+      }
+    });
+
+    // 補收尾：若模型在模組腳本載入完成前就已載入完畢（load 事件早於監聽器綁定），
+    // 需主動檢查一次，否則載入遮罩與進度條會永遠停在畫面上
+    function finalizeLoading() {
+      loadingProgressBar.style.width = '100%';
+      loadingText.textContent = '載入完成';
+      setTimeout(() => {
+        loadingOverlay.classList.add('opacity-0');
+      }, 180);
+    }
+
+    if (viewer.loaded) {
+      finalizeLoading();
+      if (isWireframe) {
+        applyWireframeState(true);
+      }
+    }
+
+    // 載入錯誤自動備援機制
+    viewer.addEventListener('error', async () => {
+      if (isAstronautActive) {
+        try {
+          if (!proceduralSculptureUrl) {
+            proceduralSculptureUrl = await generateProceduralSculptureGLB();
+          }
+          isAstronautActive = false;
+          loadModelSource(proceduralSculptureUrl);
+          showToast('已自動切換為內建 3D 幾何雕塑', '🧊');
+        } catch (err) {
+          loadingOverlay.classList.add('opacity-0');
+          showToast('3D 引擎初始化異常', '❌');
+        }
+      } else {
+        loadingOverlay.classList.add('opacity-0');
+        showToast('模型解析失敗，請確認檔案完整性', '❌');
+      }
+    });
+
+    // 1. 全畫面按鈕點擊
+    btnFullscreen.addEventListener('click', toggleFullscreen);
+
+    // 2. 本機檔案選取
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleFileUpload(e.target.files[0]);
+        fileInput.value = '';
+      }
+    });
+
+    // 3. 切換內建示範模型
+    btnSwitchModel.addEventListener('click', async () => {
+      if (isAstronautActive) {
+        if (!proceduralSculptureUrl) {
+          proceduralSculptureUrl = await generateProceduralSculptureGLB();
+        }
+        isAstronautActive = false;
+        loadModelSource(proceduralSculptureUrl);
+        showToast('已切換至幾何雕塑模型', '💎');
+      } else {
+        isAstronautActive = true;
+        loadModelSource(ASTRONAUT_URL);
+        showToast('已切換至太空人示範模型', '🚀');
+      }
+    });
+
+    // 4. 自動旋轉開關
+    btnRotate.addEventListener('click', () => {
+      const isRotating = viewer.hasAttribute('auto-rotate');
+      if (isRotating) {
+        viewer.removeAttribute('auto-rotate');
+        btnRotate.classList.remove('active');
+        btnRotate.setAttribute('data-tooltip', '自動旋轉：關');
+        btnRotate.setAttribute('title', '自動旋轉：關');
+        showToast('自動旋轉：關閉', '⏸️');
+      } else {
+        viewer.setAttribute('auto-rotate', '');
+        btnRotate.classList.add('active');
+        btnRotate.setAttribute('data-tooltip', '自動旋轉：開');
+        btnRotate.setAttribute('title', '自動旋轉：開');
+        showToast('自動旋轉：開啟', '🔄');
+      }
+    });
+
+    // 5. 縮小拉遠 (逐步推遠攝影機距離)
+    btnZoomOut.addEventListener('click', () => {
+      try {
+        const orbit = viewer.getCameraOrbit();
+        const thetaDeg = (orbit.theta * 180 / Math.PI).toFixed(1);
+        const phiDeg = (orbit.phi * 180 / Math.PI).toFixed(1);
+        viewer.cameraOrbit = `${thetaDeg}deg ${phiDeg}deg 260%`;
+        viewer.fieldOfView = '55deg';
+        showToast('已縮小拉遠檢視全貌', '🔭');
+      } catch (e) {
+        viewer.cameraOrbit = '0deg 75deg 260%';
+      }
+    });
+
+    // 6. 放大近看 (逐步拉近攝影機距離)
+    btnZoomIn.addEventListener('click', () => {
+      try {
+        const orbit = viewer.getCameraOrbit();
+        const thetaDeg = (orbit.theta * 180 / Math.PI).toFixed(1);
+        const phiDeg = (orbit.phi * 180 / Math.PI).toFixed(1);
+        viewer.cameraOrbit = `${thetaDeg}deg ${phiDeg}deg 70%`;
+        viewer.fieldOfView = '25deg';
+        showToast('已放大近看細節', '🔬');
+      } catch (e) {
+        viewer.cameraOrbit = '0deg 75deg 70%';
+      }
+    });
+
+    // 7. 重設攝影機視角
+    btnReset.addEventListener('click', () => {
+      viewer.cameraTarget = 'auto auto auto';
+      viewer.cameraOrbit = '0deg 75deg 105%';
+      viewer.fieldOfView = 'auto';
+      showToast('已重設為預設視角', '🎯');
+    });
+
+    // 8. 網格線框切換
+    btnWireframe.addEventListener('click', () => {
+      isWireframe = !isWireframe;
+      if (isWireframe) {
+        btnWireframe.classList.add('active');
+        applyWireframeState(true);
+        showToast('網格線框：開啟', '🌐');
+      } else {
+        btnWireframe.classList.remove('active');
+        applyWireframeState(false);
+        showToast('網格線框：關閉', '🧊');
+      }
+    });
+
+    // 9. 一鍵循環切換背景主題
+    btnTheme.addEventListener('click', () => {
+      const prevTheme = themes[currentThemeIndex];
+      appContainer.classList.remove(prevTheme.id);
+
+      currentThemeIndex = (currentThemeIndex + 1) % themes.length;
+      const nextTheme = themes[currentThemeIndex];
+      appContainer.classList.add(nextTheme.id);
+
+      viewer.environmentImage = nextTheme.env;
+      viewer.exposure = nextTheme.exposure;
+      showToast(`背景主題：${nextTheme.name}`, '🎨');
+    });
+
+    // 10. 全域拖放檔案支援 (Drag & Drop)
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dropZone.classList.remove('hidden');
+      dropZone.classList.add('flex');
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        dropZone.classList.add('hidden');
+        dropZone.classList.remove('flex');
+      }
+    });
+
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      dropZone.classList.add('hidden');
+      dropZone.classList.remove('flex');
+
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        handleFileUpload(e.dataTransfer.files[0]);
+      }
+    });
+  </script>
+</body>
+</html>
