@@ -10,9 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <!-- 載入穩定版 Google model-viewer 元件 -->
-  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
-
+  <!-- importmap 必須置於任何 module script 之前，否則舊版 Chromium（如 Android WebView）會忽略它 -->
   <!-- 設定 Three.js 與 GLTFExporter 模組對應表，用於即時生成幾何雕塑與離線備援 -->
   <script type="importmap">
     {
@@ -22,6 +20,10 @@
       }
     }
   </script>
+
+  <!-- 載入穩定版 Google model-viewer 元件 -->
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+
 
   <style>
     body {

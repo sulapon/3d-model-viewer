@@ -14,8 +14,12 @@ https://sulapon.github.io/3d-model-viewer/
 - 全畫面模式
 - 內建示範模型：太空人（線上）與即時生成的幾何雕塑（Three.js 離線備援）
 
+![預覽](preview.png)
+
 ## 手機 App
-`3D模型檢視器_v1.0.apk`：Android 8.0+，內建同一份頁面（WebView 離線載入），支援全螢幕與本機檔案選取。
+下載：[3DModelViewer_v1.0.apk](https://github.com/sulapon/3d-model-viewer/releases/download/v1.0/3DModelViewer_v1.0.apk)（Android 8.0+）
+
+內建同一份頁面，WebView 直接從 App 內載入，支援真正的全螢幕、本機 `.glb/.gltf` 選取。APK 圖示：立體方塊。
 
 ## 使用
 直接用瀏覽器開 `index.html`，或放到任何靜態網站空間即可。首次載入需要網路（CDN：Tailwind、model-viewer、three.js）。
