@@ -16,6 +16,17 @@ https://sulapon.github.io/3d-model-viewer/
 
 ![預覽](preview.png)
 
+## 內附模型（models/）
+| 檔案 | 大小 | 內容 |
+|---|---|---|
+| 藍髮狐耳少女_貼圖版_120K_20261128_1908.glb | 9.9 MB | 已貼圖版（2 張貼圖） |
+| 藍髮狐耳少女_素模版_954K_20261128_1908.glb | 17 MB | 素模版（無貼圖） |
+
+下載後點檢視器右上「載入 .glb / .gltf」圖示（或直接把檔案拖進畫面）即可看。
+
+- 貼圖版：https://github.com/sulapon/3d-model-viewer/raw/master/models/%E8%97%8D%E9%AB%AE%E7%8B%90%E8%80%B3%E5%B0%91%E5%A5%B3_%E8%B2%BC%E5%9C%96%E7%89%88_120K_20261128_1908.glb
+- 素模版：https://github.com/sulapon/3d-model-viewer/raw/master/models/%E8%97%8D%E9%AB%AE%E7%8B%90%E8%80%B3%E5%B0%91%E5%A5%B3_%E7%B4%A0%E6%A8%A1%E7%89%88_954K_20261128_1908.glb
+
 ## 手機 App
 下載：[3DModelViewer_v1.0.apk](https://github.com/sulapon/3d-model-viewer/releases/download/v1.0/3DModelViewer_v1.0.apk)（Android 8.0+）
 
